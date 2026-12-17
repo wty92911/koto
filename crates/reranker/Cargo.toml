@@ -1,0 +1,26 @@
+[package]
+name = "koto-reranker"
+description = "Pluggable NeuralReranker trait: NoopReranker default, optional candle GGUF backend"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+repository.workspace = true
+
+[features]
+default = []
+# Off-the-shelf HuggingFace candle (pure Rust, Metal on macOS) GGUF causal-LM reranker.
+# No custom shaders: only candle's own kernels are used.
+neural-candle = ["dep:candle-core", "dep:candle-transformers", "dep:tokenizers"]
+
+[dependencies]
+koto-decoder.workspace = true
+candle-core = { version = "0.9", optional = true }
+candle-transformers = { version = "0.9", optional = true }
+tokenizers = { version = "0.21", optional = true, default-features = false, features = ["onig"] }
+
+[target.'cfg(target_os = "macos")'.dependencies]
+candle-core = { version = "0.9", optional = true, features = ["metal"] }
+candle-transformers = { version = "0.9", optional = true, features = ["metal"] }
+
+[lints]
+workspace = true

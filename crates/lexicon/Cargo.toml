@@ -1,0 +1,18 @@
+[package]
+name = "koto-lexicon"
+description = "Koto base Chinese + English/tech lexicon compiled into a compact zero-copy binary"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+repository.workspace = true
+build = "build.rs"
+
+[dependencies]
+koto-phonetics.workspace = true
+
+[build-dependencies]
+koto-phonetics.workspace = true
+flate2.workspace = true
+
+[lints]
+workspace = true

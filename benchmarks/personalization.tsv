@@ -1,0 +1,27 @@
+# Koto deterministic personalization benchmark (v0.1).
+# Rows are executed in order through the real Session state machine (keys → candidates → select).
+#
+# teach   <bundle> <context keys|-> <input> <target> <times>   pick <target> from the candidate list (explicit non-Top-1 choice)
+# retype  <bundle> <context keys|-> <input> <target> <times>   commit Top-1, Backspace it in the host, re-type, pick <target> (implicit correction)
+# probe   <bundle> <left context|-> <input> <expected>         after teaching, Top-1 must equal <expected>
+#
+# Probes whose expected value equals the untrained Top-1 are isolation checks (no leakage).
+teach	com.tencent.xinWeChat	-	shishi	事实	1
+teach	com.microsoft.VSCode	-	ci	CI	2
+teach	com.mitchellh.ghostty	-	ping	ping	1
+teach	com.tinyspeck.slackmacgap	-	flaky	flaky	1
+retype	com.apple.TextEdit	-	shiyan	试验	1
+teach	com.todesktop.230313mzl4w4u92	-	jiekou	接口	1
+teach	com.apple.Notes	chuangjian	shili	实例	1
+probe	com.tencent.xinWeChat	-	shishi	事实
+probe	com.apple.Notes	-	shishi	事实
+probe	com.microsoft.VSCode	-	ci	CI
+probe	com.tencent.xinWeChat	-	ci	此
+probe	com.mitchellh.ghostty	-	ping	ping
+probe	com.tencent.xinWeChat	-	ping	平
+probe	com.tinyspeck.slackmacgap	-	flaky	flaky
+probe	com.apple.Notes	-	zhegetestyoudianflaky	这个 test 有点 flaky
+probe	com.apple.TextEdit	-	shiyan	试验
+probe	com.todesktop.230313mzl4w4u92	-	jiekou	接口
+probe	com.todesktop.230313mzl4w4u92	-	zhegejiekouyoubug	这个接口有 bug
+probe	com.apple.Notes	创建	shili	实例

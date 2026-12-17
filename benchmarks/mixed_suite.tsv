@@ -1,0 +1,128 @@
+# Koto bilingual mixed-typing benchmark (hand-curated, v0.1).
+# Columns: category<TAB>scheme<TAB>options<TAB>input<TAB>expected
+# scheme: full | xiaohe | ziranma | microsoft ; options: - | fuzzy | typo
+# Expected text uses Koto's default Pangu spacing (CJK <-> Latin/digit separated by one space).
+#
+# --- headline mixed Chinese/English ------------------------------------------------------------
+mixed	full	-	bangworeviewzhegepr	帮我 review 这个 PR
+mixed	full	-	yongrustxieyigedemo	用 Rust 写一个 demo
+mixed	full	-	wofaleyigepr	我发了一个 PR
+mixed	full	-	zhegebugxuyaofix	这个 bug 需要 fix
+mixed	full	-	qingtijiaodaogithub	请提交到 GitHub
+mixed	full	-	zaimacosshangceshi	在 macOS 上测试
+mixed	full	-	yongdockerbushu	用 Docker 部署
+mixed	full	-	kubernetesjiqun	Kubernetes 集群
+mixed	full	-	k8sjiqunguale	K8s 集群挂了
+mixed	full	-	zheshiyigeapi	这是一个 API
+mixed	full	-	paoyixiabench	跑一下 bench
+mixed	full	-	sqliteshujuku	SQLite 数据库
+mixed	full	-	yongtypescriptxiede	用 TypeScript 写的
+mixed	full	-	yongswiftxieyigeapp	用 Swift 写一个 app
+mixed	full	-	applesiliconxingnenghenhao	Apple Silicon 性能很好
+mixed	full	-	mingtiankaimeeting	明天开 meeting
+mixed	full	-	wanshangzaimerge	晚上再 merge
+mixed	full	-	xianrebaseyixia	先 rebase 一下
+mixed	full	-	zhegeissuewolaigen	这个 issue 我来跟
+mixed	full	-	bangwocheckyixiaconfig	帮我 check 一下 config
+mixed	full	-	gangcaideployshibaile	刚才 deploy 失败了
+mixed	full	-	zhegefeaturehaimeizuowan	这个 feature 还没做完
+mixed	full	-	womenyongpythonxiejiaoben	我们用 Python 写脚本
+mixed	full	-	qingfayigeemail	请发一个 email
+mixed	full	-	xiazhoudeadline	下周 deadline
+mixed	full	-	zhegellmdexiaoguobucuo	这个 LLM 的效果不错
+mixed	full	-	redisdehuancun	Redis 的缓存
+mixed	full	-	gpuneicunbugou	GPU 内存不够
+mixed	full	-	wozaixcodelidebug	我在 Xcode 里 debug
+mixed	full	-	jianyigeprgeiwo	建一个 PR 给我
+mixed	full	-	kandaocizhegelogle	看到 CI 这个 log 了
+mixed	full	-	shangchuandaos3	上传到 S3
+mixed	full	-	zhegeuitaichoule	这个 UI 太丑了
+mixed	full	-	pptzuohaoleme	PPT 做好了么
+mixed	full	-	okwomashangkan	OK 我马上看
+# --- pure full pinyin sentences ---------------------------------------------------------------
+pinyin	full	-	jintianxiawusandiankaihui	今天下午三点开会
+pinyin	full	-	nihao	你好
+pinyin	full	-	xiexie	谢谢
+pinyin	full	-	women	我们
+pinyin	full	-	zhongguo	中国
+pinyin	full	-	weishenme	为什么
+pinyin	full	-	womenmingtianjian	我们明天见
+pinyin	full	-	wozaigongsijiaban	我在公司加班
+pinyin	full	-	zhegewentihenzhongyao	这个问题很重要
+pinyin	full	-	qingdajiazhunshicanjia	请大家准时参加
+pinyin	full	-	xiexienidebangzhu	谢谢你的帮助
+pinyin	full	-	woxianzaiyoudianmang	我现在有点忙
+pinyin	full	-	zhoumoyiqichifan	周末一起吃饭
+pinyin	full	-	jintiantianqihenhao	今天天气很好
+pinyin	full	-	womenxuyaotaolunyixia	我们需要讨论一下
+pinyin	full	-	zhegefanganbucuo	这个方案不错
+pinyin	full	-	wohuijinkuaihuifuni	我会尽快回复你
+pinyin	full	-	shujukulianjieshibai	数据库连接失败
+pinyin	full	-	fuwuqichongqi	服务器重启
+pinyin	full	-	daimayijingtijiaole	代码已经提交了
+pinyin	full	-	ceshitongguole	测试通过了
+pinyin	full	-	xingnengyouhua	性能优化
+pinyin	full	-	yonghutiyan	用户体验
+pinyin	full	-	rengongzhineng	人工智能
+pinyin	full	-	jisuanjikexue	计算机科学
+pinyin	full	-	beijingdaxue	北京大学
+pinyin	full	-	shanghaishi	上海市
+pinyin	full	-	xianzai	现在
+pinyin	full	-	xi'an	西安
+pinyin	full	-	yinhang	银行
+pinyin	full	-	zhangda	长大
+pinyin	full	-	changcheng	长城
+pinyin	full	-	haodehaode	好的好的
+pinyin	full	-	meiwenti	没问题
+pinyin	full	-	ninshuodedui	您说得对
+pinyin	full	-	womenyiqinuli	我们一起努力
+pinyin	full	-	zhegexiangmudejindu	这个项目的进度
+pinyin	full	-	xuyaogengduodeshijian	需要更多的时间
+pinyin	full	-	kaifahuanjing	开发环境
+pinyin	full	-	dakaiwenjian	打开文件
+# --- Jianpin abbreviations --------------------------------------------------------------------
+jianpin	full	-	wsm	为什么
+jianpin	full	-	dbq	对不起
+jianpin	full	-	bkn	不可能
+jianpin	full	-	zgr	中国人
+jianpin	full	-	rmb	人民币
+jianpin	full	-	jsj	计算机
+jianpin	full	-	sjk	数据库
+jianpin	full	-	bjdx	北京大学
+jianpin	full	-	xxs	小学生
+jianpin	full	-	nh	你好
+jianpin	full	-	mt	明天
+jianpin	full	-	zmyl	怎么样了
+# --- partial / in-progress input --------------------------------------------------------------
+partial	full	-	jintianxiaw	今天下午
+partial	full	-	zhongg	中国
+partial	full	-	womenmingt	我们明天
+partial	full	-	kube	Kubernetes
+# --- Shuangpin --------------------------------------------------------------------------------
+shuangpin	xiaohe	-	nihc	你好
+shuangpin	xiaohe	-	vsgo	中国
+shuangpin	xiaohe	-	womf	我们
+shuangpin	xiaohe	-	jbtmxxwu	今天下午
+shuangpin	xiaohe	-	uuju	数据
+shuangpin	ziranma	-	nihk	你好
+shuangpin	ziranma	-	vsgo	中国
+shuangpin	ziranma	-	womf	我们
+shuangpin	ziranma	-	xyng	性能
+shuangpin	microsoft	-	nihk	你好
+shuangpin	microsoft	-	vsgo	中国
+shuangpin	microsoft	-	x;ng	性能
+shuangpin	microsoft	-	womf	我们
+# --- fuzzy phonology (all pairs on) -----------------------------------------------------------
+fuzzy	full	fuzzy	zongguo	中国
+fuzzy	full	fuzzy	sijian	时间
+fuzzy	full	fuzzy	xinqi	星期
+fuzzy	full	fuzzy	lihao	你好
+fuzzy	full	fuzzy	cifan	吃饭
+fuzzy	full	fuzzy	shenghuo	生活
+# --- typo tolerance ---------------------------------------------------------------------------
+typo	full	typo	nihoa	你好
+typo	full	typo	xainzai	现在
+typo	full	typo	zhognguo	中国
+typo	full	typo	jintina	今天
+typo	full	typo	womne	我们
+typo	full	typo	shujuuk	数据库

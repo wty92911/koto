@@ -1,0 +1,16 @@
+[package]
+name = "koto-core"
+description = "Koto engine and IME session state machine"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+repository.workspace = true
+
+[dependencies]
+koto-phonetics.workspace = true
+koto-decoder.workspace = true
+koto-profile.workspace = true
+koto-reranker.workspace = true
+
+[lints]
+workspace = true

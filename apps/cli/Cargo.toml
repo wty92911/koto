@@ -1,0 +1,31 @@
+[package]
+name = "koto-cli"
+description = "koto: command-line decoder, REPL, profile manager, benchmark runner and dictionary builder"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+repository.workspace = true
+
+[[bin]]
+name = "koto"
+path = "src/main.rs"
+
+[features]
+default = []
+neural-candle = ["koto-reranker/neural-candle"]
+
+[dependencies]
+koto-core.workspace = true
+koto-decoder.workspace = true
+koto-lexicon.workspace = true
+koto-phonetics.workspace = true
+koto-profile.workspace = true
+koto-reranker.workspace = true
+anyhow.workspace = true
+clap.workspace = true
+flate2.workspace = true
+serde.workspace = true
+serde_json.workspace = true
+
+[lints]
+workspace = true

@@ -1,0 +1,18 @@
+[package]
+name = "koto-ffi"
+description = "Thin, memory-safe C ABI over koto-core for the Swift 6 InputMethodKit host"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+repository.workspace = true
+
+[lib]
+name = "koto_ffi"
+crate-type = ["staticlib", "rlib"]
+
+[dependencies]
+koto-core.workspace = true
+koto-phonetics.workspace = true
+
+[lints]
+workspace = true

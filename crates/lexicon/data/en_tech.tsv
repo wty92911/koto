@@ -1,0 +1,487 @@
+# Koto curated English / developer vocabulary with canonical casing.
+# Columns: surface<TAB>tier[<TAB>comma-separated typed keys]
+# tier 1 = everyday in Chinese-English mixed chat, 2 = common, 3 = specialised.
+# When the keys column is omitted the key is the lowercase surface with non-alphanumerics removed.
+# Hand-curated for Koto (MIT).
+#
+# --- workflow / collaboration -----------------------------------------------------------------
+OK	1	ok,okay
+PR	1
+MR	1
+CR	2
+review	1
+demo	1
+bench	1
+benchmark	1
+bug	1
+fix	1
+hotfix	2
+patch	2
+merge	1
+commit	1
+push	1
+pull	1
+rebase	1
+cherry-pick	2	cherrypick
+branch	1
+tag	2
+release	1
+deploy	1
+rollback	2
+build	1
+test	1
+case	1
+issue	1
+ticket	2
+feature	1
+feedback	1
+sync	1
+check	1
+update	1
+upgrade	2
+debug	1
+log	1
+logs	2
+config	1
+refactor	1
+roadmap	2
+sprint	2
+deadline	1
+meeting	1
+email	1
+schedule	2
+TODO	1
+FIXME	3
+README	2
+LGTM	2
+WIP	2
+owner	2
+oncall	2
+standup	2
+retro	3
+kickoff	3
+offer	2
+HR	2
+CEO	2
+CTO	2
+PM	2
+PPT	1
+Excel	2
+Word	3
+PDF	1
+Slack	2
+Notion	2
+Figma	2
+Zoom	2
+Teams	3
+Jira	2
+Confluence	3
+OKR	2
+KPI	2
+ROI	3
+DDL	2
+ETA	3
+FYI	3
+ASAP	3
+idea	1
+plan	2
+plan B	3	planb
+design	1
+doc	1
+docs	1
+spec	1
+draft	2
+proposal	2
+prototype	2
+MVP	2
+POC	2
+ready	2
+done	2
+block	2
+blocker	2
+pending	2
+online	2
+offline	2
+cool	2
+nice	2
+thanks	2
+sorry	2
+please	3
+hello	2
+hi	3
+bye	3
+yes	3
+wow	3
+emoji	2
+app	1
+App Store	2	appstore
+iPhone	1
+iPad	1
+Mac	1
+MacBook	1
+MacBook Pro	2	macbookpro
+iMac	2
+AirPods	2
+Apple Watch	2	applewatch
+Apple	1
+Apple Silicon	1	applesilicon
+Google	1
+Microsoft	1
+Amazon	2
+Meta	2
+Tesla	2
+NVIDIA	2	nvidia
+OpenAI	1
+Anthropic	2
+Intel	2
+AMD	2
+ARM	2
+Arm64	3	arm64
+x86	2
+x86_64	3	x8664
+# --- languages / runtimes ---------------------------------------------------------------------
+Rust	1
+Cargo	1
+crate	1
+crates	2
+rustc	2
+rustup	2
+Clippy	2
+rustfmt	2
+Swift	1
+SwiftUI	1
+SwiftPM	3
+UIKit	2
+AppKit	2
+InputMethodKit	3
+Xcode	1
+Objective-C	2	objectivec,objc
+Python	1
+pip	2
+conda	2
+venv	3
+Jupyter	2
+NumPy	2	numpy
+pandas	2
+Java	1
+JVM	2
+Spring	2
+Maven	3
+Gradle	2
+JavaScript	1
+TypeScript	1
+Go	1	go,golang
+Kotlin	2
+Scala	3
+Ruby	2
+Rails	3
+PHP	2
+C++	1	cpp
+C#	2	csharp
+Lua	2
+Perl	3
+Haskell	3
+OCaml	3	ocaml
+Elixir	3
+Erlang	3
+Zig	2
+Dart	2
+Flutter	2
+React	1
+React Native	2	reactnative
+Vue	1
+Angular	2
+Svelte	2
+Next.js	2	nextjs
+Nuxt	3
+Node.js	1	nodejs
+Deno	2
+Bun	3
+npm	1
+pnpm	2
+Yarn	2
+Vite	2
+Webpack	2
+Babel	3
+ESLint	2	eslint
+Prettier	2
+Tailwind	2
+CSS	1
+HTML	1
+DOM	2
+JSON	1
+YAML	2
+TOML	2
+XML	2
+CSV	2
+Markdown	1
+regex	2
+SQL	1
+NoSQL	2	nosql
+SQLite	1
+MySQL	1
+PostgreSQL	1	postgresql
+Postgres	2
+Redis	1
+MongoDB	2
+Kafka	2
+RabbitMQ	3	rabbitmq
+Elasticsearch	2
+ClickHouse	2
+etcd	2
+Nginx	2
+WebAssembly	2
+Wasm	2	wasm
+gRPC	2	grpc
+Protobuf	2
+REST	2
+RESTful	3	restful
+GraphQL	2	graphql
+WebSocket	2	websocket
+HTTP	1
+HTTPS	1
+HTTP/2	3	http2
+TCP	1
+UDP	2
+QUIC	3
+IP	2
+IPv4	3	ipv4
+IPv6	3	ipv6
+DNS	1
+CDN	2
+TLS	2
+SSL	2
+SSH	1
+VPN	2
+URL	1
+URI	3
+UUID	2
+SDK	1
+API	1
+APIs	2
+CLI	1
+GUI	2
+UI	1
+UX	2
+IDE	1
+OS	2
+CPU	1
+GPU	1
+NPU	2
+TPU	3
+RAM	2
+SSD	2
+I/O	2	io
+FFI	2
+ABI	2
+JIT	3
+AOT	3
+LLVM	2
+Clang	2
+GCC	2
+CMake	2
+Makefile	2
+Bazel	3
+Ninja	3
+Homebrew	2
+brew	2
+Bash	2
+Zsh	2
+shell	1
+terminal	2
+iTerm	2	iterm
+Ghostty	2
+tmux	2
+Vim	1
+Neovim	2
+Emacs	2
+VS Code	1	vscode
+Cursor	1
+IntelliJ	2
+JetBrains	2
+Git	1
+GitHub	1
+GitLab	1
+Gitee	2
+GitHub Actions	2	githubactions
+Gerrit	3
+diff	1
+blame	3
+stash	2
+fork	2
+clone	2
+repo	1
+monorepo	2
+workspace	2
+# --- infra / cloud ----------------------------------------------------------------------------
+Docker	1
+Dockerfile	2
+container	2
+image	2
+Kubernetes	1
+K8s	1
+kubectl	2
+Helm	2
+Istio	3
+Envoy	3
+Pod	2	pod
+Terraform	2
+Ansible	3
+Jenkins	2
+CI	1
+CD	2
+CI/CD	1	cicd
+DevOps	2
+SRE	2
+AWS	1
+GCP	2
+Azure	2
+S3	2
+EC2	2
+Lambda	2
+Cloudflare	2
+Vercel	2
+Linux	1
+Ubuntu	2
+Debian	2
+CentOS	2
+Windows	1
+macOS	1
+iOS	1
+iPadOS	2
+watchOS	3
+visionOS	2
+Android	1
+HarmonyOS	2
+server	1
+client	2
+backend	1
+frontend	1
+database	2
+cache	1
+queue	2
+cluster	2
+node	2
+nodes	3
+proxy	2
+gateway	2
+load balancer	3	loadbalancer
+latency	2
+QPS	2
+TPS	3
+SLA	3
+p99	2
+p95	3
+p50	3
+timeout	1
+retry	2
+crash	1
+panic	2
+core dump	3	coredump
+OOM	2
+CPU usage	3	cpuusage
+memory	2
+thread	2
+async	1
+await	2
+mutex	2
+lock	2
+callback	2
+closure	2
+trait	2
+struct	2
+enum	2
+interface	2
+class	2
+function	2
+lambda	3
+macro	2
+generic	2
+lifetime	2
+borrow checker	3	borrowchecker
+unsafe	2
+null	2
+nil	2
+true	2
+false	2
+string	2
+int	3
+float	3
+bool	3
+vector	2
+array	2
+map	2
+hash	2
+HashMap	2	hashmap
+key	2
+value	2
+token	1
+tokens	2
+JSON Schema	3	jsonschema
+schema	2
+query	2
+index	2
+migration	2
+backup	2
+benchmark suite	3	benchmarksuite
+profiler	2
+profile	2
+flame graph	3	flamegraph
+trace	2
+metrics	2
+dashboard	2
+alert	2
+monitor	2
+Grafana	2
+Prometheus	2
+Sentry	3
+Datadog	3
+# --- AI / ML ----------------------------------------------------------------------------------
+AI	1
+AGI	2
+ML	2
+NLP	2
+LLM	1
+LLMs	2
+GPT	1
+ChatGPT	1
+Claude	1
+Claude Code	2	claudecode
+Gemini	2
+Llama	2
+Qwen	2
+DeepSeek	2
+Mistral	3
+Copilot	2
+Transformer	2
+attention	2
+PyTorch	1
+TensorFlow	2
+JAX	3
+Hugging Face	2	huggingface
+prompt	1
+prompts	2
+embedding	2
+RAG	2
+agent	1
+agents	2
+LoRA	2	lora
+GGUF	2
+MLX	2
+ONNX	2
+CUDA	2
+Metal	2
+candle	3
+fine-tune	2	finetune
+inference	2
+training	2
+dataset	2
+model	1
+checkpoint	2
+benchmark results	3	benchmarkresults
+eval	2
+evals	3
+MCP	2
+IME	2
+Pinyin	2
+Koto	2
