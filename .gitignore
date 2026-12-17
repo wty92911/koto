@@ -1,0 +1,11 @@
+target/
+macos/.build/
+dist/
+*.gguf
+*.safetensors
+*.pkg
+*.zip
+*.db
+*.db-shm
+*.db-wal
+.DS_Store
