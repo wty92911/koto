@@ -111,9 +111,14 @@ make bench                 # cargo run --release -p koto-cli -- bench
 make build-macos           # dist/Koto.app (ad-hoc signed, verified with codesign --verify --strict)
 ```
 
-The default workspace build has no model downloads and no GPU code. To compile the optional neural
-reranker: `cargo build --release -p koto-cli --features neural-candle`, then pass
-`--model qwen2.5-0.5b-instruct-q4_k_m.gguf --tokenizer tokenizer.json` to `koto decode|repl|bench`.
+The default workspace build has no model downloads and no GPU code. To enable local Pinyin-constrained
+neural beam search (stock `candle` Metal, zero custom `.metal` shaders):
+
+```sh
+cargo build --release -p koto-cli --features neural-candle
+./target/release/koto decode --neural bangworeviewzhegepr zaoshangqilaixianheyibeiwenshui
+make install-macos-neural   # builds Koto.app with neural-candle (auto-loads ~/Library/Application Support/Koto/models/)
+```
 
 ## Install the input method
 
