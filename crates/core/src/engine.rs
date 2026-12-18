@@ -95,13 +95,37 @@ impl Engine {
             .map(|m| m.lock().unwrap_or_else(|p| p.into_inner()))
     }
 
-    /// Decodes `input` with personalization and reranking.
+    /// Decodes `input` with personalization and optional neural beam decoding / reranking.
     pub fn decode(&self, input: &str, ctx: &DecodeContext) -> Vec<Candidate> {
         let mut cands = match self.profile() {
             Some(p) => self.decoder.decode(input, ctx, &*p as &dyn Personalizer),
             None => self.decoder.decode(input, ctx, &NoPersonalizer),
         };
         if self.reranker.name() != "noop" {
+            let neural_sentences = match self.profile() {
+                Some(p) => self.reranker.decode_neural(
+                    input,
+                    ctx,
+                    &self.config.decoder,
+                    &*p as &dyn Personalizer,
+                ),
+                None => {
+                    self.reranker
+                        .decode_neural(input, ctx, &self.config.decoder, &NoPersonalizer)
+                }
+            };
+            if let Some(mut ns) = neural_sentences {
+                // Keep neural whole-sentence candidates first, followed by Stage-1 partial/word
+                // candidates (deduplicating any identical surface).
+                let seen: std::collections::HashSet<String> =
+                    ns.iter().map(|c| c.text.clone()).collect();
+                for c in cands {
+                    if !c.sentence || !seen.contains(&c.text) {
+                        ns.push(c);
+                    }
+                }
+                return ns;
+            }
             apply_reranker(
                 self.reranker.as_ref(),
                 ctx.left_context.as_deref().unwrap_or(""),

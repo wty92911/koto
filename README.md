@@ -65,6 +65,15 @@ what the personal profile is for. Latency varies a few tens of µs between runs.
 Result: **10/10 promoted to #1, 2/2 cross-app isolation kept, 0 regressions** on the general
 suite with the trained profile (Acc@1 88.8% → 88.8%, no Top-1 changed).
 
+**External Unseen PK Suite (`benchmarks/pk_cn_en_100.tsv`: 80 unseen Chinese + 20 CN/EN mixed sentences, Apple M3 Pro):**
+
+| Engine (zero custom `.metal` shaders) | Overall (100) | Chinese (80) | CN/EN Mix (20) | Hit@3 | Char Acc | p50 / p95 |
+|---|---:|---:|---:|---:|---:|---:|
+| Koto Lattice (CPU, zero model) | 43.0% | 43.8% | 40.0% | 56.0% | 86.48% | 0.6 / 1.3 ms |
+| **Koto Neural Beam (`Qwen2.5-0.5B Q4_K_M`, stock `candle` Metal)** | **80.0%–82.0%** | **77.5%–80.0%** | **90.0%** | **84.0%–85.0%** | **95.34%–95.61%** | **499 / 979 ms** |
+
+*(On the 40 everyday/workplace/homophone Chinese sentences in the PK suite, Neural Beam scores **95.0% Acc@1**; run `swift scripts/pk_wetype.swift && python3 scripts/pk_compare.py --neural` locally to benchmark head-to-head against WeType.)*
+
 ## Architecture
 
 ```text

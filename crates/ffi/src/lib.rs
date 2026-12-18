@@ -116,6 +116,17 @@ pub unsafe extern "C" fn koto_engine_new(
             Some(p) => Profile::open(p).ok(),
             None => Profile::open(Profile::default_path()).ok(),
         };
+        #[cfg(feature = "neural-candle")]
+        let engine = {
+            let mut eng = Engine::new(config, profile);
+            if let Some((gguf, tok)) = koto_reranker::CandleReranker::default_model_paths()
+                && let Ok(r) = koto_reranker::CandleReranker::load(&gguf, &tok)
+            {
+                eng = eng.with_reranker(Box::new(r));
+            }
+            Arc::new(eng)
+        };
+        #[cfg(not(feature = "neural-candle"))]
         let engine = Arc::new(Engine::new(config, profile));
         Box::into_raw(Box::new(KotoEngine { engine }))
     })

@@ -1,20 +1,23 @@
-//! Optional GGUF causal-LM reranker on HuggingFace `candle` (Metal on macOS, CPU elsewhere).
+//! Optional GGUF Qwen2 neural beam decoder & reranker on stock HuggingFace `candle`
+//! (Apple Metal on macOS, CPU elsewhere — ZERO hand-written `.metal` shaders).
 
-use std::path::Path;
+use std::path::{Path, PathBuf};
 use std::sync::Mutex;
 
-use candle_core::quantized::gguf_file;
-use candle_core::{Device, Tensor};
-use candle_transformers::models::quantized_qwen2::ModelWeights;
 use tokenizers::Tokenizer;
 
-use crate::{Candidate, NeuralReranker};
+use crate::beam_search::{PrefixCache, decode_constrained_beam};
+use crate::pinyin_index::TokenPinyinIndex;
+use crate::qwen2_beam::Qwen2BeamModel;
+use crate::{Candidate, DecodeContext, DecoderConfig, NeuralReranker, Personalizer};
 
-/// Scores candidates by `log P(candidate | left context)` under a quantized Qwen2-family GGUF.
+/// Quantized Qwen2 neural engine supporting both Top-K reranking and full
+/// syllable-synchronous Pinyin-constrained neural beam search.
 pub struct CandleReranker {
-    model: Mutex<ModelWeights>,
+    model: Qwen2BeamModel,
     tokenizer: Tokenizer,
-    device: Device,
+    index: TokenPinyinIndex,
+    prefix_cache: Mutex<Option<PrefixCache>>,
     name: String,
 }
 
@@ -22,6 +25,7 @@ impl std::fmt::Debug for CandleReranker {
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
         f.debug_struct("CandleReranker")
             .field("name", &self.name)
+            .field("vocab_size", &self.model.vocab_size())
             .finish()
     }
 }
@@ -31,61 +35,48 @@ fn err(e: impl std::fmt::Display) -> String {
 }
 
 impl CandleReranker {
-    /// Loads `model.gguf` and its `tokenizer.json`. Uses Metal when available.
+    /// Default local model directory: `~/Library/Application Support/Koto/models`.
+    pub fn default_model_paths() -> Option<(PathBuf, PathBuf)> {
+        let home = std::env::var_os("HOME")?;
+        let dir = PathBuf::from(home)
+            .join("Library")
+            .join("Application Support")
+            .join("Koto")
+            .join("models");
+        let tok = dir.join("tokenizer.json");
+        if !tok.is_file() {
+            return None;
+        }
+        for name in [
+            "qwen2.5-0.5b-instruct-q4_k_m.gguf",
+            "qwen2.5-0.5b-instruct-q4_0.gguf",
+            "qwen2.5-0.5b-q4_k_m.gguf",
+        ] {
+            let p = dir.join(name);
+            if p.is_file() {
+                return Some((p, tok));
+            }
+        }
+        None
+    }
+
+    /// Loads `model.gguf` and `tokenizer.json` onto Apple Metal (or CPU fallback) and builds
+    /// the Pinyin-to-Token index once.
     pub fn load(gguf: &Path, tokenizer: &Path) -> Result<Self, String> {
-        let device = Device::new_metal(0).unwrap_or(Device::Cpu);
-        let mut file = std::fs::File::open(gguf).map_err(err)?;
-        let content = gguf_file::Content::read(&mut file).map_err(err)?;
-        let model = ModelWeights::from_gguf(content, &mut file, &device).map_err(err)?;
+        let model = Qwen2BeamModel::load(gguf).map_err(err)?;
         let tokenizer = Tokenizer::from_file(tokenizer).map_err(err)?;
+        let index = TokenPinyinIndex::build(&tokenizer);
         Ok(Self {
-            model: Mutex::new(model),
+            model,
             tokenizer,
-            device,
+            index,
+            prefix_cache: Mutex::new(None),
             name: format!(
-                "candle:{}",
+                "candle-beam:{}",
                 gguf.file_stem().and_then(|s| s.to_str()).unwrap_or("gguf")
             ),
         })
     }
-
-    fn score(
-        &self,
-        model: &mut ModelWeights,
-        context: &[u32],
-        cand: &[u32],
-    ) -> Result<f32, String> {
-        // Prefill the context (position 0 resets the KV cache), then feed candidate tokens one at
-        // a time, accumulating the log-probability of each next token.
-        let mut tokens: Vec<u32> = context.to_vec();
-        if tokens.is_empty() {
-            tokens.push(cand[0]);
-        }
-        let input = Tensor::new(tokens.as_slice(), &self.device)
-            .and_then(|t| t.unsqueeze(0))
-            .map_err(err)?;
-        let mut logits = model.forward(&input, 0).map_err(err)?;
-        let start = usize::from(context.is_empty());
-        let mut total = 0.0f32;
-        for (pos, &t) in (tokens.len()..).zip(cand[start..].iter()) {
-            let lp = candle_nn_log_softmax(&logits).map_err(err)?;
-            let v: Vec<f32> = lp.squeeze(0).and_then(|x| x.to_vec1()).map_err(err)?;
-            total += v.get(t as usize).copied().unwrap_or(-30.0);
-            let input = Tensor::new(&[t], &self.device)
-                .and_then(|x| x.unsqueeze(0))
-                .map_err(err)?;
-            logits = model.forward(&input, pos).map_err(err)?;
-        }
-        Ok(total)
-    }
-}
-
-fn candle_nn_log_softmax(logits: &Tensor) -> candle_core::Result<Tensor> {
-    let logits = logits.to_dtype(candle_core::DType::F32)?;
-    let max = logits.max_keepdim(candle_core::D::Minus1)?;
-    let shifted = logits.broadcast_sub(&max)?;
-    let lse = shifted.exp()?.sum_keepdim(candle_core::D::Minus1)?.log()?;
-    shifted.broadcast_sub(&lse)
 }
 
 impl NeuralReranker for CandleReranker {
@@ -100,10 +91,10 @@ impl NeuralReranker for CandleReranker {
                 .map(|e| e.get_ids().to_vec())
                 .unwrap_or_default()
         };
-        let context = encode(left_context);
-        let Ok(mut model) = self.model.lock() else {
-            return vec![0.0; candidates.len()];
-        };
+        let mut ctx_ids = vec![151_643u32];
+        if !left_context.is_empty() {
+            ctx_ids.extend(encode(left_context));
+        }
         candidates
             .iter()
             .map(|c| {
@@ -111,9 +102,33 @@ impl NeuralReranker for CandleReranker {
                 if ids.is_empty() {
                     return f32::NEG_INFINITY;
                 }
-                self.score(&mut model, &context, &ids)
+                self.model
+                    .score_sequence(&ctx_ids, &ids)
                     .unwrap_or(f32::NEG_INFINITY)
             })
             .collect()
+    }
+
+    fn decode_neural(
+        &self,
+        input: &str,
+        ctx: &DecodeContext,
+        config: &DecoderConfig,
+        personal: &dyn Personalizer,
+    ) -> Option<Vec<Candidate>> {
+        let mut cache = self.prefix_cache.lock().unwrap_or_else(|p| p.into_inner());
+        match decode_constrained_beam(
+            &self.model,
+            &self.tokenizer,
+            &self.index,
+            &mut cache,
+            input,
+            ctx,
+            config,
+            personal,
+        ) {
+            Ok(cands) if !cands.is_empty() => Some(cands),
+            _ => None,
+        }
     }
 }

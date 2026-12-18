@@ -1064,6 +1064,7 @@ version = "0.1.0"
 dependencies = [
  "koto-core",
  "koto-phonetics",
+ "koto-reranker",
 ]
 
 [[package]]
@@ -1093,8 +1094,11 @@ name = "koto-reranker"
 version = "0.1.0"
 dependencies = [
  "candle-core",
+ "candle-nn",
  "candle-transformers",
  "koto-decoder",
+ "koto-lexicon",
+ "koto-phonetics",
  "tokenizers",
 ]
 

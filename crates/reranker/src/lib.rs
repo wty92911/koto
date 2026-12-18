@@ -1,30 +1,51 @@
 //! # koto-reranker
 //!
-//! A deliberately narrow plug-in point for neural reranking of the lattice's top candidates.
+//! A deliberately narrow plug-in point for neural decoding and reranking.
 //!
 //! * [`NoopReranker`] (default): zero model download, zero latency — the deterministic lattice and
 //!   the personal profile decide alone.
-//! * `CandleReranker` (`--features neural-candle`): loads a standard quantized GGUF causal LM
-//!   (e.g. Qwen2.5-0.5B-Instruct Q4) with HuggingFace `candle` — pure Rust, Metal on macOS via
-//!   candle's stock kernels, **no hand-written shaders** — and scores each candidate by its
-//!   log-likelihood after the left context.
+//! * `CandleReranker` (`--features neural-candle`): loads a standard quantized Qwen2 GGUF
+//!   (e.g. `Qwen2.5-0.5B` Q4_K_M) with HuggingFace `candle` — pure Rust, Metal on macOS via
+//!   candle's stock kernels, **no hand-written shaders** — supporting both Top-K reranking and
+//!   syllable-synchronous Pinyin-constrained neural beam search.
 
 #![warn(missing_docs)]
 
-pub use koto_decoder::Candidate;
+pub use koto_decoder::{Candidate, DecodeContext, DecoderConfig, Personalizer};
 
+#[cfg(feature = "neural-candle")]
+mod beam_search;
 #[cfg(feature = "neural-candle")]
 mod candle_backend;
 #[cfg(feature = "neural-candle")]
+mod pinyin_index;
+#[cfg(feature = "neural-candle")]
+mod qwen2_beam;
+
+#[cfg(feature = "neural-candle")]
 pub use candle_backend::CandleReranker;
 
-/// Scores candidates given the text left of the cursor. Higher scores are better; scores are
-/// compared only within one call (typically log-likelihoods).
+/// Scores candidates or performs full Pinyin-constrained neural beam search.
 pub trait NeuralReranker: Send + Sync {
     /// Short identifier for logs and benchmarks.
     fn name(&self) -> &str;
-    /// Returns one score per candidate (same order).
+
+    /// Returns one score per candidate (same order, higher is better).
     fn rerank(&self, left_context: &str, candidates: &[Candidate]) -> Vec<f32>;
+
+    /// Optional full Pinyin-constrained neural beam search directly over raw keystrokes.
+    ///
+    /// Returning `Some(cands)` replaces the Stage-1 whole-sentence candidates with neural beam
+    /// candidates while preserving Stage-1 partial/word candidates below them.
+    fn decode_neural(
+        &self,
+        _input: &str,
+        _ctx: &DecodeContext,
+        _config: &DecoderConfig,
+        _personal: &dyn Personalizer,
+    ) -> Option<Vec<Candidate>> {
+        None
+    }
 }
 
 /// The default reranker: changes nothing.

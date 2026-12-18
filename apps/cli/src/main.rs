@@ -65,10 +65,14 @@ pub struct EngineArgs {
     /// Host application bundle id (per-app style).
     #[arg(long)]
     bundle_id: Option<String>,
-    /// GGUF model for the neural reranker (requires `--features neural-candle`).
+    /// Enable local neural beam search using the default model in
+    /// `~/Library/Application Support/Koto/models/` (requires `--features neural-candle`).
+    #[arg(long)]
+    neural: bool,
+    /// GGUF model for the neural engine (requires `--features neural-candle`).
     #[arg(long)]
     model: Option<PathBuf>,
-    /// tokenizer.json for the neural reranker.
+    /// tokenizer.json for the neural engine.
     #[arg(long)]
     tokenizer: Option<PathBuf>,
 }
@@ -108,6 +112,15 @@ fn attach_reranker(engine: Engine, args: &EngineArgs) -> Result<Engine> {
             let r = koto_reranker::CandleReranker::load(m, t).map_err(|e| anyhow!(e))?;
             Ok(engine.with_reranker(Box::new(r)))
         }
+        (None, None) if args.neural => {
+            let (m, t) = koto_reranker::CandleReranker::default_model_paths().ok_or_else(|| {
+                anyhow!(
+                    "no default Qwen2 GGUF model found in ~/Library/Application Support/Koto/models/"
+                )
+            })?;
+            let r = koto_reranker::CandleReranker::load(&m, &t).map_err(|e| anyhow!(e))?;
+            Ok(engine.with_reranker(Box::new(r)))
+        }
         (None, None) => Ok(engine),
         _ => Err(anyhow!("--model and --tokenizer must be given together")),
     }
@@ -115,9 +128,9 @@ fn attach_reranker(engine: Engine, args: &EngineArgs) -> Result<Engine> {
 
 #[cfg(not(feature = "neural-candle"))]
 fn attach_reranker(engine: Engine, args: &EngineArgs) -> Result<Engine> {
-    if args.model.is_some() || args.tokenizer.is_some() {
+    if args.neural || args.model.is_some() || args.tokenizer.is_some() {
         return Err(anyhow!(
-            "this koto was built without the neural reranker; rebuild with `--features neural-candle`"
+            "this koto was built without the neural engine; rebuild with `--features neural-candle`"
         ));
     }
     Ok(engine)
