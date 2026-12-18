@@ -37,6 +37,10 @@ pub trait NeuralReranker: Send + Sync {
     ///
     /// Returning `Some(cands)` replaces the Stage-1 whole-sentence candidates with neural beam
     /// candidates while preserving Stage-1 partial/word candidates below them.
+    /// Optional full Pinyin-constrained neural beam search directly over raw keystrokes.
+    ///
+    /// Returning `Some(cands)` replaces the Stage-1 whole-sentence candidates with neural beam
+    /// candidates while preserving Stage-1 partial/word candidates below them.
     fn decode_neural(
         &self,
         _input: &str,
@@ -46,6 +50,10 @@ pub trait NeuralReranker: Send + Sync {
     ) -> Option<Vec<Candidate>> {
         None
     }
+
+    /// Signals any in-flight neural decode to abort cooperatively (e.g. when a newer keystroke
+    /// arrives on the UI thread).
+    fn cancel_inflight(&self) {}
 }
 
 /// The default reranker: changes nothing.

@@ -15,11 +15,18 @@ use std::ffi::{CStr, CString, c_char};
 use std::panic::{AssertUnwindSafe, catch_unwind};
 use std::sync::Arc;
 
-use koto_core::{Engine, EngineConfig, Key, Mode, Profile, Session, View};
+use koto_core::{
+    Candidate, DecodeContext, Engine, EngineConfig, Key, Mode, Profile, Session, View,
+};
 
 /// Opaque engine handle.
 pub struct KotoEngine {
     engine: Arc<Engine>,
+}
+
+/// Opaque asynchronously computed neural candidate list.
+pub struct KotoNeuralResult {
+    candidates: Vec<Candidate>,
 }
 
 /// Opaque session handle.
@@ -388,6 +395,151 @@ pub unsafe extern "C" fn koto_session_commit_raw(session: *mut KotoSession) {
 #[unsafe(no_mangle)]
 pub unsafe extern "C" fn koto_session_reset(session: *mut KotoSession) {
     with_session(session, (), |s| s.session.reset());
+}
+
+/// Returns `true` when the engine has a neural model loaded.
+///
+/// # Safety
+/// `engine` must be NULL or a live pointer from [`koto_engine_new`].
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn koto_engine_has_neural(engine: *const KotoEngine) -> bool {
+    if engine.is_null() {
+        return false;
+    }
+    guard(false, || {
+        // SAFETY: caller guarantees valid engine pointer.
+        unsafe { &*engine }.engine.has_neural()
+    })
+}
+
+/// Cooperatively cancels any in-flight background neural decode (safe to call on keystrokes).
+///
+/// # Safety
+/// `engine` must be NULL or a live pointer from [`koto_engine_new`].
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn koto_engine_cancel_neural(engine: *const KotoEngine) {
+    if engine.is_null() {
+        return;
+    }
+    guard((), || {
+        // SAFETY: caller guarantees valid engine pointer.
+        unsafe { &*engine }.engine.cancel_neural();
+    });
+}
+
+/// Runs neural decoding on a background thread without locking any session.
+/// Returns NULL if cancelled or empty; otherwise pass to [`koto_session_apply_neural`] or
+/// [`koto_neural_result_free`].
+///
+/// # Safety
+/// `engine` must be NULL or live; string arguments must be NULL or valid NUL-terminated UTF-8.
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn koto_engine_decode_neural_async(
+    engine: *const KotoEngine,
+    input: *const c_char,
+    left_context: *const c_char,
+    bundle_id: *const c_char,
+) -> *mut KotoNeuralResult {
+    if engine.is_null() || input.is_null() {
+        return std::ptr::null_mut();
+    }
+    // SAFETY: caller guarantees valid pointers for duration of call.
+    let eng = Arc::clone(&unsafe { &*engine }.engine);
+    let inp = unsafe { opt_str(input) }.map(str::to_owned);
+    let left = unsafe { opt_str(left_context) }.map(str::to_owned);
+    let bid = unsafe { opt_str(bundle_id) }.map(str::to_owned);
+    guard(std::ptr::null_mut(), move || {
+        let Some(inp) = inp else {
+            return std::ptr::null_mut();
+        };
+        let ctx = DecodeContext {
+            left_context: left,
+            bundle_id: bid,
+        };
+        let cands = eng.decode(&inp, &ctx);
+        if cands.is_empty() {
+            return std::ptr::null_mut();
+        }
+        Box::into_raw(Box::new(KotoNeuralResult { candidates: cands }))
+    })
+}
+
+/// Frees a [`KotoNeuralResult`] not consumed by [`koto_session_apply_neural`].
+///
+/// # Safety
+/// `res` must be NULL or an unconsumed pointer from [`koto_engine_decode_neural_async`].
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn koto_neural_result_free(res: *mut KotoNeuralResult) {
+    if !res.is_null() {
+        // SAFETY: pointer came from Box::into_raw.
+        drop(unsafe { Box::from_raw(res) });
+    }
+}
+
+/// Enables Frame-0 fast sync decoding so the GUI host can run neural decoding asynchronously.
+///
+/// # Safety
+/// `session` must be NULL or a live session pointer.
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn koto_session_set_async_neural(session: *mut KotoSession, enabled: bool) {
+    with_session(session, (), |s| s.session.set_async_neural(enabled));
+}
+
+/// Returns the current unfixed input slice eligible for async neural refinement, or NULL.
+///
+/// # Safety
+/// `session` must be NULL or a live session pointer.
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn koto_session_rest(session: *mut KotoSession) -> *mut c_char {
+    with_session(session, std::ptr::null_mut(), |s| {
+        match s.session.neural_target() {
+            Some((rest, _)) => to_c(&rest),
+            None => std::ptr::null_mut(),
+        }
+    })
+}
+
+/// Returns the effective left context for the current neural target, or NULL.
+///
+/// # Safety
+/// `session` must be NULL or a live session pointer.
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn koto_session_left_context(session: *mut KotoSession) -> *mut c_char {
+    with_session(session, std::ptr::null_mut(), |s| {
+        match s.session.neural_target() {
+            Some((_, Some(left))) => to_c(&left),
+            _ => std::ptr::null_mut(),
+        }
+    })
+}
+
+/// Applies and consumes `res` if the session is still on `expected_rest`.
+///
+/// # Safety
+/// `session` must be NULL or live; `expected_rest` NULL or NUL-terminated; `res` NULL or live.
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn koto_session_apply_neural(
+    session: *mut KotoSession,
+    expected_rest: *const c_char,
+    res: *mut KotoNeuralResult,
+) -> bool {
+    if res.is_null() {
+        return false;
+    }
+    // Always consume & free `res`.
+    // SAFETY: caller transfers ownership of `res`.
+    let boxed = unsafe { Box::from_raw(res) };
+    let expected = unsafe { opt_str(expected_rest) }.map(str::to_owned);
+    with_session(session, false, |s| {
+        let Some(exp) = expected else {
+            return false;
+        };
+        let changed = s.session.apply_neural_candidates(&exp, boxed.candidates);
+        if changed {
+            s.view = s.session.view();
+        }
+        changed
+    })
 }
 
 /// Frees a string returned by this library.

@@ -3,6 +3,7 @@
 
 use std::path::{Path, PathBuf};
 use std::sync::Mutex;
+use std::sync::atomic::{AtomicU64, Ordering};
 
 use tokenizers::Tokenizer;
 
@@ -12,12 +13,14 @@ use crate::qwen2_beam::Qwen2BeamModel;
 use crate::{Candidate, DecodeContext, DecoderConfig, NeuralReranker, Personalizer};
 
 /// Quantized Qwen2 neural engine supporting both Top-K reranking and full
-/// syllable-synchronous Pinyin-constrained neural beam search.
+/// syllable-synchronous Pinyin-constrained neural beam search with incremental KV caching
+/// and cooperative keystroke preemption.
 pub struct CandleReranker {
     model: Qwen2BeamModel,
     tokenizer: Tokenizer,
     index: TokenPinyinIndex,
     prefix_cache: Mutex<Option<PrefixCache>>,
+    cancel_gen: AtomicU64,
     name: String,
 }
 
@@ -71,6 +74,7 @@ impl CandleReranker {
             tokenizer,
             index,
             prefix_cache: Mutex::new(None),
+            cancel_gen: AtomicU64::new(0),
             name: format!(
                 "candle-beam:{}",
                 gguf.file_stem().and_then(|s| s.to_str()).unwrap_or("gguf")
@@ -84,6 +88,10 @@ impl NeuralReranker for CandleReranker {
         &self.name
     }
 
+    fn cancel_inflight(&self) {
+        self.cancel_gen.fetch_add(1, Ordering::Relaxed);
+    }
+
     fn rerank(&self, left_context: &str, candidates: &[Candidate]) -> Vec<f32> {
         let encode = |s: &str| -> Vec<u32> {
             self.tokenizer
@@ -91,7 +99,7 @@ impl NeuralReranker for CandleReranker {
                 .map(|e| e.get_ids().to_vec())
                 .unwrap_or_default()
         };
-        let mut ctx_ids = vec![151_643u32];
+        let mut ctx_ids = vec![151_644u32, 872, 198];
         if !left_context.is_empty() {
             ctx_ids.extend(encode(left_context));
         }
@@ -116,12 +124,17 @@ impl NeuralReranker for CandleReranker {
         config: &DecoderConfig,
         personal: &dyn Personalizer,
     ) -> Option<Vec<Candidate>> {
+        let my_gen = self.cancel_gen.fetch_add(1, Ordering::Relaxed) + 1;
         let mut cache = self.prefix_cache.lock().unwrap_or_else(|p| p.into_inner());
+        if self.cancel_gen.load(Ordering::Relaxed) != my_gen {
+            return None;
+        }
         match decode_constrained_beam(
             &self.model,
             &self.tokenizer,
             &self.index,
             &mut cache,
+            Some((&self.cancel_gen, my_gen)),
             input,
             ctx,
             config,

@@ -3,14 +3,24 @@ import Carbon
 import InputMethodKit
 
 /// The InputMethodKit controller: one per text client. All IMK callbacks arrive on the main thread.
+///
+/// Keystrokes are ALWAYS answered instantaneously on Frame 0 via the sub-millisecond CPU lattice;
+/// when the optional neural engine is enabled, a debounced background task refines `#1` without
+/// ever blocking typing and is cancelled immediately if another keystroke arrives.
 @objc(KotoInputController)
 final class KotoInputController: IMKInputController {
     private let session = KotoSession()
     private var shiftTapArmed = false
     private var markedVisible = false
     private var shiftDownAt = Date.distantPast
+    private var activeBundleID: String?
+    private var pendingNeuralWork: DispatchWorkItem?
+    private var neuralSeq: UInt64 = 0
+    private weak var lastClient: (AnyObject & IMKTextInput)?
 
     private static let shiftKeyCodes: Set<UInt16> = [56, 60]  // left / right Shift
+    /// Short pause before dispatching neural refinement so rapid bursts don't waste GPU cycles.
+    private static let neuralDebounceSeconds: TimeInterval = 0.045
 
     override func recognizedEvents(_ sender: Any!) -> Int {
         Int(NSEvent.EventTypeMask([.keyDown, .flagsChanged]).rawValue)
@@ -19,17 +29,20 @@ final class KotoInputController: IMKInputController {
     override func activateServer(_ sender: Any!) {
         super.activateServer(sender)
         let client = sender as? IMKTextInput
-        session.setBundleID(client?.bundleIdentifier())
+        activeBundleID = client?.bundleIdentifier()
+        session.setBundleID(activeBundleID)
         session.focusChanged()
     }
 
     override func deactivateServer(_ sender: Any!) {
+        cancelPendingNeural()
         flush(commitRaw: true, client: sender)
         hidePanel()
         super.deactivateServer(sender)
     }
 
     override func commitComposition(_ sender: Any!) {
+        cancelPendingNeural()
         flush(commitRaw: true, client: sender)
         hidePanel()
     }
@@ -40,6 +53,7 @@ final class KotoInputController: IMKInputController {
         // Hardware secure input (password fields): never see, buffer or learn keystrokes.
         if IsSecureEventInputEnabled() {
             if session.isComposing {
+                cancelPendingNeural()
                 session.reset()
                 render(client)
             }
@@ -56,7 +70,11 @@ final class KotoInputController: IMKInputController {
         if !mods.intersection([.command, .control, .option]).isEmpty {
             return false
         }
-        session.setBundleID(client.bundleIdentifier())
+        activeBundleID = client.bundleIdentifier()
+        session.setBundleID(activeBundleID)
+
+        // Immediately preempt any stale in-flight neural decode before handling the key.
+        cancelPendingNeural()
 
         let handled: Bool
         switch event.keyCode {
@@ -80,7 +98,56 @@ final class KotoInputController: IMKInputController {
         if handled || markedVisible {
             render(client)
         }
+        if handled && session.isComposing {
+            scheduleNeuralRefine(client: client)
+        }
         return handled
+    }
+
+    private func cancelPendingNeural() {
+        neuralSeq &+= 1
+        pendingNeuralWork?.cancel()
+        pendingNeuralWork = nil
+        KotoEngine.shared.cancelNeural()
+    }
+
+    private func scheduleNeuralRefine(client: IMKTextInput) {
+        guard KotoEngine.shared.hasNeural, let rest = session.neuralRest else { return }
+        let leftCtx = session.neuralLeftContext
+        let bundleID = activeBundleID
+        let seq = neuralSeq
+        lastClient = client as (AnyObject & IMKTextInput)
+
+        let work = DispatchWorkItem { [weak self] in
+            guard let result = KotoEngine.shared.decodeNeuralAsync(
+                input: rest,
+                leftContext: leftCtx,
+                bundleID: bundleID
+            ) else {
+                return
+            }
+            nonisolated(unsafe) let target = self
+            DispatchQueue.main.async {
+                guard let controller = target else {
+                    result.release()
+                    return
+                }
+                guard controller.neuralSeq == seq else {
+                    result.release()
+                    return
+                }
+                if controller.session.applyNeural(expectedRest: rest, result: result),
+                   let c = controller.lastClient
+                {
+                    controller.renderPanelOnly(c)
+                }
+            }
+        }
+        pendingNeuralWork = work
+        KotoEngine.shared.neuralQueue.asyncAfter(
+            deadline: .now() + Self.neuralDebounceSeconds,
+            execute: work
+        )
     }
 
     /// A lone Left/Right Shift press+release toggles 中/En inline.
@@ -98,6 +165,7 @@ final class KotoInputController: IMKInputController {
         }
         if !shiftDown, shiftTapArmed, Date().timeIntervalSince(shiftDownAt) < 0.5 {
             shiftTapArmed = false
+            cancelPendingNeural()
             _ = session.handle(.shiftTap)
             render(client)
             let english = session.isEnglish
@@ -155,6 +223,11 @@ final class KotoInputController: IMKInputController {
                 replacementRange: NSRange(location: NSNotFound, length: 0))
             markedVisible = !preedit.isEmpty
         }
+        renderPanelOnly(client)
+    }
+
+    private func renderPanelOnly(_ client: IMKTextInput) {
+        let preedit = session.preedit
         let candidates = session.candidates
         let highlighted = session.highlighted
         let hasPrev = session.hasPrevPage
@@ -179,20 +252,16 @@ final class KotoInputController: IMKInputController {
     override func menu() -> NSMenu! {
         let menu = NSMenu(title: "Koto")
         let toggle = NSMenuItem(
-            title: session.isEnglish ? "Switch to 中 (Shift)" : "Switch to En (Shift)",
-            action: #selector(toggleMode(_:)), keyEquivalent: "")
+            title: session.isEnglish ? "切换到中文 (中)" : "Switch to English (En)",
+            action: #selector(toggleModeAction(_:)),
+            keyEquivalent: ""
+        )
         toggle.target = self
         menu.addItem(toggle)
-        menu.addItem(.separator())
-        let profile = NSMenuItem(
-            title: "Profile: ~/Library/Application Support/Koto/profile.db", action: nil,
-            keyEquivalent: "")
-        profile.isEnabled = false
-        menu.addItem(profile)
         return menu
     }
 
-    @objc private func toggleMode(_ sender: Any?) {
+    @objc private func toggleModeAction(_ sender: Any?) {
         session.isEnglish.toggle()
     }
 }

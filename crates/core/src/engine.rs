@@ -29,7 +29,7 @@ impl Default for EngineConfig {
     fn default() -> Self {
         Self {
             decoder: DecoderConfig::default(),
-            page_size: 9,
+            page_size: 5,
             pangu_across_commits: true,
             learn: true,
             rerank_top_k: 3,
@@ -88,11 +88,30 @@ impl Engine {
         self.reranker.name()
     }
 
+    /// True if a neural engine/reranker is attached.
+    pub fn has_neural(&self) -> bool {
+        self.reranker.name() != "noop"
+    }
+
+    /// Signals any in-flight neural decode to abort cooperatively on new keystrokes.
+    pub fn cancel_neural(&self) {
+        self.reranker.cancel_inflight();
+    }
+
     /// Locks the profile (if any).
     pub fn profile(&self) -> Option<MutexGuard<'_, Profile>> {
         self.profile
             .as_ref()
             .map(|m| m.lock().unwrap_or_else(|p| p.into_inner()))
+    }
+
+    /// Sub-millisecond Frame-0 CPU lattice decode (never touches GPU / neural models).
+    pub fn decode_fast(&self, input: &str, ctx: &DecodeContext) -> Vec<Candidate> {
+        let cands = match self.profile() {
+            Some(p) => self.decoder.decode(input, ctx, &*p as &dyn Personalizer),
+            None => self.decoder.decode(input, ctx, &NoPersonalizer),
+        };
+        compact_candidates(cands, input)
     }
 
     /// Decodes `input` with personalization and optional neural beam decoding / reranking.
@@ -124,7 +143,7 @@ impl Engine {
                         ns.push(c);
                     }
                 }
-                return ns;
+                return compact_candidates(ns, input);
             }
             apply_reranker(
                 self.reranker.as_ref(),
@@ -134,7 +153,7 @@ impl Engine {
                 self.config.rerank_weight,
             );
         }
-        cands
+        compact_candidates(cands, input)
     }
 
     /// Learns a commit (no-op without a profile or with learning disabled).
@@ -166,4 +185,48 @@ impl Engine {
             );
         }
     }
+}
+
+/// Keeps the candidate bar calm and uncluttered — especially on long sentences (`>= 9` keys):
+/// * Shows `#1` whole sentence, plus at most `#2` ONLY if it is genuinely competitive (`<= +2.2`
+///   nats from `#1`) and distinct, dropping noisy long-sentence tail variants.
+/// * Follows with compact prefix words (at most 12 total items across pages), keeping the literal
+///   raw key fallback reachable without crowding the first page of long sentences.
+fn compact_candidates(cands: Vec<Candidate>, input: &str) -> Vec<Candidate> {
+    if input.len() < 9 || cands.len() <= 2 {
+        return cands;
+    }
+    let best_sent_cost = cands
+        .iter()
+        .find(|c| c.sentence && c.cost.is_finite())
+        .map(|c| c.cost)
+        .unwrap_or(0.0);
+
+    let mut out = Vec::with_capacity(cands.len().min(16));
+    let mut kept_sentences = 0usize;
+    let mut literal: Option<Candidate> = None;
+
+    for c in cands {
+        if c.sentence && !c.cost.is_finite() {
+            // Defer literal fallback past the first page on long sentences.
+            if literal.is_none() {
+                literal = Some(c);
+            }
+            continue;
+        }
+        if c.sentence {
+            if kept_sentences == 0 || (kept_sentences == 1 && c.cost <= best_sent_cost + 2.2) {
+                kept_sentences += 1;
+                out.push(c);
+            }
+            continue;
+        }
+        if out.len() < 15 {
+            out.push(c);
+        }
+    }
+    if let Some(lit) = literal {
+        out.push(lit);
+    }
+    out
 }

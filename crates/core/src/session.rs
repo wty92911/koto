@@ -119,6 +119,7 @@ pub struct Session {
     last_commit: Option<LastCommit>,
     retype: Option<LastCommit>,
     punct: PunctState,
+    async_neural: bool,
 }
 
 impl Session {
@@ -142,7 +143,48 @@ impl Session {
             last_commit: None,
             retype: None,
             punct: PunctState::default(),
+            async_neural: false,
         }
+    }
+
+    /// Enables Frame-0 fast synchronous decoding so the GUI host can run neural decoding
+    /// asynchronously on a background thread without blocking keystrokes.
+    pub fn set_async_neural(&mut self, enabled: bool) {
+        self.async_neural = enabled;
+    }
+
+    /// Current unfixed input slice and effective left context for asynchronous neural refinement.
+    pub fn neural_target(&self) -> Option<(String, Option<String>)> {
+        if self.input.is_empty() || self.literal || self.mode != Mode::Chinese {
+            return None;
+        }
+        let rest = self.rest();
+        if rest.len() < 2 {
+            return None;
+        }
+        let left = self
+            .fixed
+            .last()
+            .map(|s| s.surface.clone())
+            .or_else(|| self.left_ctx.clone());
+        Some((rest.to_owned(), left))
+    }
+
+    /// Applies asynchronously computed neural candidates if the session is still on the exact
+    /// same unfixed input slice (`expected_rest`). Returns `true` if the candidate list changed.
+    pub fn apply_neural_candidates(&mut self, expected_rest: &str, cands: Vec<Candidate>) -> bool {
+        if self.literal || self.mode != Mode::Chinese || self.rest() != expected_rest {
+            return false;
+        }
+        if cands.is_empty() {
+            return false;
+        }
+        // Only overwrite if the user hasn't manually paged/moved highlight away from #1.
+        if self.page != 0 || self.highlighted != 0 {
+            return false;
+        }
+        self.candidates = cands;
+        true
     }
 
     /// The engine.
@@ -282,7 +324,11 @@ impl Session {
         if let Some(last) = self.fixed.last() {
             ctx.left_context = Some(last.surface.clone());
         }
-        self.candidates = self.engine.decode(&rest, &ctx);
+        self.candidates = if self.async_neural {
+            self.engine.decode_fast(&rest, &ctx)
+        } else {
+            self.engine.decode(&rest, &ctx)
+        };
     }
 
     fn literal_candidates(&self) -> Vec<Candidate> {

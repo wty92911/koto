@@ -6,6 +6,7 @@
 
 use std::collections::HashMap;
 use std::sync::Arc;
+use std::sync::atomic::{AtomicU64, Ordering};
 
 use koto_decoder::{
     Candidate, DecodeContext, DecoderConfig, Personalizer, Token, TokenKind, join_tokens,
@@ -16,7 +17,7 @@ use tokenizers::Tokenizer;
 use crate::pinyin_index::TokenPinyinIndex;
 use crate::qwen2_beam::{BeamKvCache, Qwen2BeamModel};
 
-const BEAM_WIDTH: usize = 10;
+const BEAM_WIDTH: usize = 8;
 const MAX_CHINESE_SYLLABLES: usize = 6;
 const MAX_EXPAND_PER_EDGE_GROUP: usize = 24;
 const MAX_PHONETIC_PENALTY: f32 = 12.0;
@@ -57,21 +58,28 @@ struct BeamHyp {
     surface_key: String,
 }
 
-/// Cached root prefix `(left_context -> (kv, log_probs))`.
+/// Cached root prefix `(left_context -> (kv, log_probs))` plus cross-keystroke incremental beam
+/// buckets so typing additional characters reuses previously computed KV states in O(1).
 #[derive(Clone)]
 pub struct PrefixCache {
     key: String,
     kv: Arc<BeamKvCache>,
     log_probs: Arc<Vec<f32>>,
+    last_input: String,
+    last_buckets: Vec<Vec<BeamHyp>>,
 }
 
 /// Performs full Pinyin-constrained neural beam search using `Qwen2BeamModel` + `TokenPinyinIndex`.
+///
+/// If `cancel_gen` changes from `my_gen` mid-decode, aborts cooperatively at the next byte
+/// boundary and returns `Err("cancelled")`.
 #[allow(clippy::too_many_arguments)]
 pub fn decode_constrained_beam(
     model: &Qwen2BeamModel,
     tokenizer: &Tokenizer,
     index: &TokenPinyinIndex,
     prefix_cache: &mut Option<PrefixCache>,
+    cancel_gen: Option<(&AtomicU64, u64)>,
     input: &str,
     ctx: &DecodeContext,
     config: &DecoderConfig,
@@ -83,7 +91,6 @@ pub fn decode_constrained_beam(
     }
     let n = lower.len();
 
-    // 1. Build phonetic syllable graph (supports Full Pinyin, Jianpin, Shuangpin, fuzzy, typo).
     let g_opts = GraphOptions {
         scheme: config.scheme,
         fuzzy: config.fuzzy,
@@ -91,13 +98,8 @@ pub fn decode_constrained_beam(
         penalties: config.penalties,
     };
     let graph = build_graph(&lower, &g_opts);
-
-    // Detect if the whole input can be covered using only Exact (+Fuzzy/Typo) syllables and
-    // English/digit tokens. When true, suppressing single-letter `Abbrev` splits at interior bytes
-    // cuts GPU beam steps by ~2.5x while preserving Jianpin (`wsm`) whenever exact coverage fails.
     let allow_abbrev = !has_clean_exact_coverage(&lower, &graph, index, config.english);
 
-    // 2. Build all legal token edges at each byte position `0..n`.
     let spans = build_span_candidates(
         &lower,
         &graph,
@@ -109,92 +111,101 @@ pub fn decode_constrained_beam(
         allow_abbrev,
     );
 
-    // 3. Prefill (or reuse cached) root KV cache for `<|endoftext|>` + `left_context`.
     let left = ctx.left_context.as_deref().unwrap_or("").trim();
     let (root_kv, root_lps) = get_or_prefill_root(model, tokenizer, prefix_cache, left)?;
 
-    // 4. Byte-synchronous beam buckets over `0..=n`.
     let mut buckets: Vec<Vec<BeamHyp>> = vec![Vec::new(); n + 1];
-    buckets[0].push(BeamHyp {
-        score: 0.0,
-        kv: root_kv,
-        log_probs: root_lps,
-        pending_tokens: Vec::new(),
-        tokens: Vec::new(),
-        surface_key: String::new(),
-    });
+    let mut start_pos = 0usize;
 
-    for pos in 0..n {
+    if let Some(c) = prefix_cache.as_ref()
+        && c.key == left
+        && !c.last_buckets.is_empty()
+        && !c.last_input.is_empty()
+        && !allow_abbrev
+    {
+        let lcp = c
+            .last_input
+            .as_bytes()
+            .iter()
+            .zip(lower.as_bytes().iter())
+            .take_while(|(a, b)| a == b)
+            .count();
+        let reuse_up_to = lcp
+            .saturating_sub(8)
+            .min(c.last_buckets.len().saturating_sub(1));
+        if reuse_up_to > 0 {
+            buckets[..=reuse_up_to].clone_from_slice(&c.last_buckets[..=reuse_up_to]);
+            let bridge_from = reuse_up_to.saturating_sub(12);
+            for pos in bridge_from..reuse_up_to {
+                for hyp in &c.last_buckets[pos] {
+                    expand_hyp_from_pos(
+                        hyp,
+                        pos,
+                        &spans[pos],
+                        &lower,
+                        ctx,
+                        personal,
+                        &mut buckets,
+                        reuse_up_to,
+                    );
+                }
+            }
+            start_pos = reuse_up_to;
+        }
+    }
+
+    if start_pos == 0 {
+        buckets[0].push(BeamHyp {
+            score: 0.0,
+            kv: root_kv,
+            log_probs: root_lps,
+            pending_tokens: Vec::new(),
+            tokens: Vec::new(),
+            surface_key: String::new(),
+        });
+    }
+
+    let mut stepped_cache: Vec<Vec<BeamHyp>> = if start_pos > 0 {
+        prefix_cache
+            .as_ref()
+            .map(|c| c.last_buckets[..start_pos].to_vec())
+            .unwrap_or_else(|| vec![Vec::new(); start_pos])
+    } else {
+        Vec::with_capacity(n)
+    };
+    stepped_cache.resize(n, Vec::new());
+
+    for pos in start_pos..n {
+        if let Some((gen_atom, expected)) = cancel_gen
+            && gen_atom.load(Ordering::Relaxed) != expected
+        {
+            return Err("cancelled".to_owned());
+        }
+
         let mut hyps = std::mem::take(&mut buckets[pos]);
         if hyps.is_empty() {
             continue;
         }
 
-        // Deduplicate equivalent surfaces with exact BPE `logaddexp` marginalization, then prune.
         hyps = merge_and_prune(hyps, BEAM_WIDTH);
-
-        // Advance pending tokens for all surviving beams in batched Metal GPU forward passes.
         advance_pending_beams(model, &mut hyps)?;
+        stepped_cache[pos] = hyps.clone();
 
-        // Expand each active beam across all legal span edges starting at `pos`.
         let pos_spans = &spans[pos];
         if pos_spans.is_empty() {
             continue;
         }
 
         for hyp in &hyps {
-            let prev_surface = hyp.tokens.last().map(|t| t.surface.as_str());
-            for sp in pos_spans {
-                let first_tid = sp.token_ids[0] as usize;
-                let first_lp = hyp.log_probs.get(first_tid).copied().unwrap_or(-25.0);
-
-                // For single-token edges (99% of cases), score is exact right now.
-                // Multi-token edges (rare Hanzi or multi-piece English words) get exact remaining
-                // token log-probs added when stepped in `advance_pending_beams` (with a modest
-                // placeholder estimate here so they compete fairly in the destination bucket).
-                let est_extra = if sp.token_ids.len() > 1 {
-                    -1.2 * (sp.token_ids.len() - 1) as f32
-                } else {
-                    0.0
-                };
-
-                let mut bonus = 0.0f32;
-                if sp.kind != TokenKind::Raw {
-                    let key_slice = &lower[pos..sp.end];
-                    let is_en = sp.kind == TokenKind::English;
-                    bonus += personal.token_bonus(key_slice, &sp.surface, is_en, ctx);
-                    if is_en {
-                        bonus += personal.english_bias(ctx);
-                    }
-                    if let Some(prev) = prev_surface {
-                        bonus += personal.bigram_bonus(prev, &sp.surface);
-                    }
-                }
-
-                let new_score = hyp.score + first_lp + est_extra - sp.channel_cost + bonus;
-
-                let mut new_tokens = hyp.tokens.clone();
-                new_tokens.push(Token {
-                    surface: sp.surface.clone(),
-                    key: lower[pos..sp.end].to_owned(),
-                    start: pos,
-                    end: sp.end,
-                    kind: sp.kind,
-                });
-
-                let mut new_key = hyp.surface_key.clone();
-                new_key.push_str(&sp.surface.to_ascii_lowercase());
-
-                buckets[sp.end].push(BeamHyp {
-                    score: new_score,
-                    kv: Arc::clone(&hyp.kv),
-                    log_probs: Arc::clone(&hyp.log_probs),
-                    pending_tokens: sp.token_ids.clone(),
-                    tokens: new_tokens,
-                    surface_key: new_key,
-                });
-            }
+            expand_hyp_from_pos(hyp, pos, pos_spans, &lower, ctx, personal, &mut buckets, 0);
         }
+    }
+
+    if let Some(c) = prefix_cache.as_mut()
+        && c.key == left
+    {
+        c.last_input = lower.clone();
+        c.last_buckets = stepped_cache;
     }
 
     // 5. Finalize `buckets[n]`: finish scoring any multi-token tail edges, merge & rank.
@@ -264,8 +275,67 @@ fn get_or_prefill_root(
         key: left_context.to_owned(),
         kv: Arc::clone(&kv),
         log_probs: Arc::clone(&lps),
+        last_input: String::new(),
+        last_buckets: Vec::new(),
     });
     Ok((kv, lps))
+}
+
+#[allow(clippy::too_many_arguments)]
+fn expand_hyp_from_pos(
+    hyp: &BeamHyp,
+    pos: usize,
+    pos_spans: &[SpanCandidate],
+    lower: &str,
+    ctx: &DecodeContext,
+    personal: &dyn Personalizer,
+    buckets: &mut [Vec<BeamHyp>],
+    min_end_exclusive: usize,
+) {
+    let prev_surface = hyp.tokens.last().map(|t| t.surface.as_str());
+    for sp in pos_spans {
+        if sp.end <= min_end_exclusive {
+            continue;
+        }
+        let first_tid = sp.token_ids[0] as usize;
+        let first_lp = hyp.log_probs.get(first_tid).copied().unwrap_or(-25.0);
+        let est_extra = if sp.token_ids.len() > 1 {
+            -1.2 * (sp.token_ids.len() - 1) as f32
+        } else {
+            0.0
+        };
+        let mut bonus = 0.0f32;
+        if sp.kind != TokenKind::Raw {
+            let key_slice = &lower[pos..sp.end];
+            let is_en = sp.kind == TokenKind::English;
+            bonus += personal.token_bonus(key_slice, &sp.surface, is_en, ctx);
+            if is_en {
+                bonus += personal.english_bias(ctx);
+            }
+            if let Some(prev) = prev_surface {
+                bonus += personal.bigram_bonus(prev, &sp.surface);
+            }
+        }
+        let new_score = hyp.score + first_lp + est_extra - sp.channel_cost + bonus;
+        let mut new_tokens = hyp.tokens.clone();
+        new_tokens.push(Token {
+            surface: sp.surface.clone(),
+            key: lower[pos..sp.end].to_owned(),
+            start: pos,
+            end: sp.end,
+            kind: sp.kind,
+        });
+        let mut new_key = hyp.surface_key.clone();
+        new_key.push_str(&sp.surface.to_ascii_lowercase());
+        buckets[sp.end].push(BeamHyp {
+            score: new_score,
+            kv: Arc::clone(&hyp.kv),
+            log_probs: Arc::clone(&hyp.log_probs),
+            pending_tokens: sp.token_ids.clone(),
+            tokens: new_tokens,
+            surface_key: new_key,
+        });
+    }
 }
 
 fn merge_and_prune(mut hyps: Vec<BeamHyp>, limit: usize) -> Vec<BeamHyp> {

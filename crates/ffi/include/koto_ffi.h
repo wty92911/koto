@@ -20,6 +20,7 @@ extern "C" {
 
 typedef struct KotoEngine KotoEngine;
 typedef struct KotoSession KotoSession;
+typedef struct KotoNeuralResult KotoNeuralResult;
 
 /* Key codes for koto_session_handle_key(). */
 enum {
@@ -48,9 +49,26 @@ const char *koto_version(void);
  * config_path: NULL or a `key = value` file (scheme, fuzzy, typo, pangu, page_size, learn). */
 KotoEngine *koto_engine_new(const char *profile_path, const char *config_path);
 void koto_engine_free(KotoEngine *engine);
+bool koto_engine_has_neural(const KotoEngine *engine);
+void koto_engine_cancel_neural(const KotoEngine *engine);
+/* Thread-safe background neural decode; returns NULL if cancelled or empty. */
+KotoNeuralResult *koto_engine_decode_neural_async(
+    const KotoEngine *engine,
+    const char *input,
+    const char *left_context,
+    const char *bundle_id);
+void koto_neural_result_free(KotoNeuralResult *res);
 
 KotoSession *koto_session_new(const KotoEngine *engine);
 void koto_session_free(KotoSession *session);
+void koto_session_set_async_neural(KotoSession *session, bool enabled);
+char *koto_session_rest(KotoSession *session);          /* NULL when not eligible for neural */
+char *koto_session_left_context(KotoSession *session);  /* NULL when none */
+/* Consumes and frees `res`. Returns true if candidates were upgraded in place. */
+bool koto_session_apply_neural(
+    KotoSession *session,
+    const char *expected_rest,
+    KotoNeuralResult *res);
 
 /* Returns true when the IME consumed the key. */
 bool koto_session_handle_key(KotoSession *session, uint32_t key, uint32_t ch);

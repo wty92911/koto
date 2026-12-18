@@ -1,4 +1,5 @@
 import AppKit
+import ApplicationServices
 import Carbon
 import Foundation
 
@@ -6,8 +7,8 @@ import Foundation
 //   swift scripts/pk_wetype.swift [input_tsv] [output_tsv] [--limit N]
 //
 // Runs a real black-box benchmark against the locally installed WeChat IME (WeType)
-// by opening a small dedicated NSTextView window and dispatching key events through
-// NSTextInputContext (no Accessibility permission required).
+// by opening a dedicated NSTextView window and posting real OS HID key events via CGEvent
+// so WeType processes them identically to human typing.
 
 struct TestCase {
     let id: String
@@ -16,7 +17,7 @@ struct TestCase {
     let expected: String
 }
 
-let keyCodes: [Character: UInt16] = [
+let keyCodes: [Character: CGKeyCode] = [
     "a": 0, "s": 1, "d": 2, "f": 3, "h": 4, "g": 5, "z": 6, "x": 7, "c": 8, "v": 9,
     "b": 11, "q": 12, "w": 13, "e": 14, "r": 15, "y": 16, "t": 17, "1": 18, "2": 19,
     "3": 20, "4": 21, "6": 22, "5": 23, "9": 25, "7": 26, "8": 28, "0": 29, "o": 31,
@@ -79,24 +80,34 @@ final class PkRunner: NSObject, NSApplicationDelegate {
     }
 
     func applicationDidFinishLaunching(_ notification: Notification) {
+        if !AXIsProcessTrusted() {
+            fputs(
+                "ERROR: 需要辅助功能权限才能向微信输入法发送真实系统按键。\n" +
+                "请打开：系统设置 → 隐私与安全性 → 辅助功能，勾选当前终端（如 Ghostty/Terminal/Cursor），然后重试。\n",
+                stderr
+            )
+            NSApp.terminate(nil)
+            return
+        }
+
         originalSourceID = currentInputSourceID()
 
-        let rect = NSRect(x: 0, y: 0, width: 520, height: 140)
+        let rect = NSRect(x: 0, y: 0, width: 540, height: 150)
         window = NSWindow(
             contentRect: rect,
             styleMask: [.titled, .closable],
             backing: .buffered,
             defer: false
         )
-        window.title = "Koto vs 微信输入法 PK Runner（约 15-25 秒，请勿触碰键盘）"
+        window.title = "Koto vs 微信输入法 PK Runner（约 25-35 秒，请勿触碰键盘）"
         window.center()
 
         let content = NSView(frame: rect)
         statusLabel = NSTextField(labelWithString: "正在初始化微信输入法...")
-        statusLabel.frame = NSRect(x: 16, y: 102, width: 488, height: 24)
+        statusLabel.frame = NSRect(x: 16, y: 112, width: 508, height: 24)
         content.addSubview(statusLabel)
 
-        textView = NSTextView(frame: NSRect(x: 16, y: 16, width: 488, height: 78))
+        textView = NSTextView(frame: NSRect(x: 16, y: 16, width: 508, height: 84))
         textView.font = NSFont.systemFont(ofSize: 18)
         content.addSubview(textView)
 
@@ -105,7 +116,7 @@ final class PkRunner: NSObject, NSApplicationDelegate {
         window.makeKeyAndOrderFront(nil)
         window.makeFirstResponder(textView)
 
-        DispatchQueue.main.asyncAfter(deadline: .now() + 0.4) {
+        DispatchQueue.main.asyncAfter(deadline: .now() + 0.5) {
             self.runAll()
         }
     }
@@ -114,98 +125,70 @@ final class PkRunner: NSObject, NSApplicationDelegate {
         RunLoop.current.run(until: Date(timeIntervalSinceNow: seconds))
     }
 
-    func sendKey(_ ch: Character) {
-        let lower = Character(String(ch).lowercased())
-        let isUpper = ch.isUppercase
-        let kc = keyCodes[lower] ?? 0
-        let mods: NSEvent.ModifierFlags = isUpper ? [.shift] : []
-        guard let ev = NSEvent.keyEvent(
-            with: .keyDown,
-            location: .zero,
-            modifierFlags: mods,
-            timestamp: ProcessInfo.processInfo.systemUptime,
-            windowNumber: window.windowNumber,
-            context: nil,
-            characters: String(ch),
-            charactersIgnoringModifiers: String(lower),
-            isARepeat: false,
-            keyCode: kc
-        ) else { return }
-        textView.inputContext?.handleEvent(ev)
+    func postHIDKey(_ kc: CGKeyCode, shift: Bool = false) {
+        let src = CGEventSource(stateID: .hidSystemState)
+        if let down = CGEvent(keyboardEventSource: src, virtualKey: kc, keyDown: true),
+           let up = CGEvent(keyboardEventSource: src, virtualKey: kc, keyDown: false)
+        {
+            if shift {
+                down.flags = .maskShift
+                up.flags = .maskShift
+            }
+            down.post(tap: .cghidEventTap)
+            pump(0.004)
+            up.post(tap: .cghidEventTap)
+        }
     }
 
-    func sendEscape() {
-        guard let ev = NSEvent.keyEvent(
-            with: .keyDown,
-            location: .zero,
-            modifierFlags: [],
-            timestamp: ProcessInfo.processInfo.systemUptime,
-            windowNumber: window.windowNumber,
-            context: nil,
-            characters: "\u{1b}",
-            charactersIgnoringModifiers: "\u{1b}",
-            isARepeat: false,
-            keyCode: 53
-        ) else { return }
-        textView.inputContext?.handleEvent(ev)
-    }
-
-    func sendShiftTap() {
-        guard let down = NSEvent.keyEvent(
-            with: .flagsChanged,
-            location: .zero,
-            modifierFlags: [.shift],
-            timestamp: ProcessInfo.processInfo.systemUptime,
-            windowNumber: window.windowNumber,
-            context: nil,
-            characters: "",
-            charactersIgnoringModifiers: "",
-            isARepeat: false,
-            keyCode: 56
-        ), let up = NSEvent.keyEvent(
-            with: .flagsChanged,
-            location: .zero,
-            modifierFlags: [],
-            timestamp: ProcessInfo.processInfo.systemUptime + 0.02,
-            windowNumber: window.windowNumber,
-            context: nil,
-            characters: "",
-            charactersIgnoringModifiers: "",
-            isARepeat: false,
-            keyCode: 56
-        ) else { return }
-        textView.inputContext?.handleEvent(down)
-        pump(0.03)
-        textView.inputContext?.handleEvent(up)
-        pump(0.15)
+    func postShiftTap() {
+        let src = CGEventSource(stateID: .hidSystemState)
+        if let down = CGEvent(keyboardEventSource: src, virtualKey: 56, keyDown: true),
+           let up = CGEvent(keyboardEventSource: src, virtualKey: 56, keyDown: false)
+        {
+            down.type = .flagsChanged
+            down.flags = .maskShift
+            up.type = .flagsChanged
+            up.flags = []
+            down.post(tap: .cghidEventTap)
+            pump(0.04)
+            up.post(tap: .cghidEventTap)
+            pump(0.20)
+        }
     }
 
     func typeAndCommit(_ rawKeys: String) -> (String, Double) {
-        textView.inputContext?.discardMarkedText()
+        if textView.hasMarkedText() {
+            postHIDKey(53) // Escape
+            pump(0.04)
+        }
         textView.string = ""
-        pump(0.02)
+        window.makeFirstResponder(textView)
+        pump(0.03)
 
         let t0 = CFAbsoluteTimeGetCurrent()
         for ch in rawKeys {
-            sendKey(ch)
-            pump(0.008)
+            let lower = Character(String(ch).lowercased())
+            if let kc = keyCodes[lower] {
+                postHIDKey(kc, shift: ch.isUppercase)
+                pump(0.010)
+            }
         }
-        // Let WeType finish ranking whole sentence before Space commit
-        pump(0.06)
-        sendKey(" ")
-        pump(0.06)
-        // If multi-segment composition still has marked text, commit remaining segments with Space
+        // Wait for WeType's neural ranker to stabilize before committing Top-1 with Space.
+        pump(0.09)
+        postHIDKey(49) // Space
+        pump(0.08)
+
         var guardLoops = 0
         while textView.hasMarkedText() && guardLoops < 8 {
-            sendKey(" ")
-            pump(0.05)
+            postHIDKey(49)
+            pump(0.06)
             guardLoops += 1
         }
         let elapsedMs = (CFAbsoluteTimeGetCurrent() - t0) * 1000.0
         let committed = textView.string.trimmingCharacters(in: .whitespacesAndNewlines)
         if textView.hasMarkedText() {
-            sendEscape()
-            textView.inputContext?.discardMarkedText()
+            postHIDKey(53)
+            pump(0.03)
         }
         return (committed, elapsedMs)
     }
@@ -213,25 +196,23 @@ final class PkRunner: NSObject, NSApplicationDelegate {
     func runAll() {
         if let src = findInputSource(id: targetInputSourceID) {
             TISSelectInputSource(src)
-            textView.inputContext?.selectedKeyboardInputSource = targetInputSourceID
-            pump(0.35)
+            pump(0.45)
         } else {
             fputs("ERROR: WeType input source \(targetInputSourceID) not found/enabled.\n", stderr)
             NSApp.terminate(nil)
             return
         }
 
-        // Self-check Chinese mode with "nihao" -> "你好"
         statusLabel.stringValue = "自检微信输入法中文模式 (nihao -> 你好)..."
         pump(0.05)
         var (probe, _) = typeAndCommit("nihao")
         if probe != "你好" {
-            statusLabel.stringValue = "检测到英文态 (got='\(probe)')，尝试按 Shift 切回中文..."
-            sendShiftTap()
+            statusLabel.stringValue = "检测到英文态 (got='\(probe)')，按 Shift 切回中文..."
+            postShiftTap()
             (probe, _) = typeAndCommit("nihao")
         }
         if probe != "你好" {
-            fputs("ERROR: WeType probe failed: expected '你好', got '\(probe)'. Please ensure WeType is in Chinese Pinyin mode and retry.\n", stderr)
+            fputs("ERROR: WeType probe failed: expected '你好', got '\(probe)'. Please switch WeType to Chinese Pinyin mode and retry.\n", stderr)
             restoreInputSource()
             NSApp.terminate(nil)
             return

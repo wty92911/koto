@@ -1,11 +1,25 @@
 import CKotoFFI
 import Foundation
 
+/// Wrapper to transfer an owned FFI pointer from the background neural queue back to MainActor.
+struct SendableNeuralResult: @unchecked Sendable {
+    let ptr: OpaquePointer
+
+    func release() {
+        koto_neural_result_free(ptr)
+    }
+}
+
 /// Swift wrapper around the Rust engine (shared by every input controller).
 final class KotoEngine: @unchecked Sendable {
     static let shared = KotoEngine()
 
     let handle: OpaquePointer?
+    let hasNeural: Bool
+    let neuralQueue = DispatchQueue(
+        label: "io.github.wty92911.koto.neural",
+        qos: .userInitiated
+    )
 
     private init() {
         let support = FileManager.default.urls(for: .applicationSupportDirectory, in: .userDomainMask)
@@ -17,6 +31,7 @@ final class KotoEngine: @unchecked Sendable {
         let profile = support?.appendingPathComponent("profile.db").path
         let config = support?.appendingPathComponent("config.txt").path
         handle = koto_engine_new(profile, config)
+        hasNeural = koto_engine_has_neural(handle)
         if handle == nil {
             NSLog("Koto: engine failed to start; falling back to a profile-less engine")
         }
@@ -24,6 +39,20 @@ final class KotoEngine: @unchecked Sendable {
 
     deinit {
         koto_engine_free(handle)
+    }
+
+    func cancelNeural() {
+        if hasNeural {
+            koto_engine_cancel_neural(handle)
+        }
+    }
+
+    func decodeNeuralAsync(input: String, leftContext: String?, bundleID: String?) -> SendableNeuralResult? {
+        guard hasNeural, let handle else { return nil }
+        guard let res = koto_engine_decode_neural_async(handle, input, leftContext, bundleID) else {
+            return nil
+        }
+        return SendableNeuralResult(ptr: res)
     }
 }
 
@@ -41,6 +70,9 @@ final class KotoSession {
     init() {
         let engine = KotoEngine.shared.handle ?? koto_engine_new("", nil)
         handle = koto_session_new(engine)
+        if KotoEngine.shared.hasNeural {
+            koto_session_set_async_neural(handle, true)
+        }
     }
 
     deinit {
@@ -67,9 +99,17 @@ final class KotoSession {
     var hasPrevPage: Bool { koto_session_page_flags(handle) & 1 != 0 }
     var hasNextPage: Bool { koto_session_page_flags(handle) & 2 != 0 }
 
+    var neuralRest: String? { takeString(koto_session_rest(handle)) }
+    var neuralLeftContext: String? { takeString(koto_session_left_context(handle)) }
+
     var candidates: [String] {
         let n = koto_session_candidate_count(handle)
         return (0..<n).compactMap { takeString(koto_session_candidate(handle, $0)) }
+    }
+
+    @discardableResult
+    func applyNeural(expectedRest: String, result: SendableNeuralResult) -> Bool {
+        koto_session_apply_neural(handle, expectedRest, result.ptr)
     }
 
     @discardableResult
